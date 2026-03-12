@@ -36,6 +36,15 @@ type ProcessInfo struct {
 	MemoryUsage string
 }
 
+// CheckNvidiaSMI checks if nvidia-smi is available
+func CheckNvidiaSMI() error {
+	cmd := exec.Command("nvidia-smi", "-L")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow: true,
+	}
+	return cmd.Run()
+}
+
 // GetGPUInfo executes nvidia-smi and parses the output
 func GetGPUInfo() (*GPUInfo, error) {
 	cmd := exec.Command("nvidia-smi")

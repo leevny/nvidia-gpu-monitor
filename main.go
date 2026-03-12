@@ -6,203 +6,243 @@ import (
 
 	"nvidia-gpu-monitor/gpu"
 
-	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/app"
-	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/theme"
-	"fyne.io/fyne/v2/widget"
+	"github.com/lxn/walk"
+	. "github.com/lxn/walk/declarative"
 )
 
-func main() {
-	a := app.NewWithID("com.nvidia.gpumonitor")
-	a.Settings().SetTheme(theme.DarkTheme())
+type GPUModel struct {
+	walk.Form
 
-	w := a.NewWindow("NVIDIA GPU Monitor")
-	w.Resize(fyne.NewSize(500, 600))
-
-	// Create UI components
-	gpuNameLabel := widget.NewLabelWithStyle("检测中...", fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
-	driverLabel := widget.NewLabel("Driver: --")
-	cudaLabel := widget.NewLabel("CUDA: --")
-
-	// GPU stats labels with progress bars
-	tempLabel := widget.NewLabel("温度: --")
-	tempBar := widget.NewProgressBar()
-	tempBar.Min = 0
-	tempBar.Max = 100
-
-	fanLabel := widget.NewLabel("风扇: --")
-	fanBar := widget.NewProgressBar()
-	fanBar.Min = 0
-	fanBar.Max = 100
-
-	gpuUtilLabel := widget.NewLabel("GPU使用率: --")
-	gpuUtilBar := widget.NewProgressBar()
-	gpuUtilBar.Min = 0
-	gpuUtilBar.Max = 100
-
-	memLabel := widget.NewLabel("显存: --")
-	memBar := widget.NewProgressBar()
-	memBar.Min = 0
-	memBar.Max = 100
-
-	powerLabel := widget.NewLabel("功耗: --")
-	powerBar := widget.NewProgressBar()
-	powerBar.Min = 0
-	powerBar.Max = 100
-
-	// Process list
-	processList := widget.NewList(
-		func() int {
-			return 0 // Will be updated dynamically
-		},
-		func() fyne.CanvasObject {
-			return widget.NewLabel("")
-		},
-		func(id widget.ListItemID, obj fyne.CanvasObject) {
-			// Will be updated dynamically
-		},
-	)
-
-	var currentProcesses []gpu.ProcessInfo
-	processList.Length = func() int {
-		return len(currentProcesses)
-	}
-	processList.CreateItem = func() fyne.CanvasObject {
-		return widget.NewLabel("")
-	}
-	processList.UpdateItem = func(id widget.ListItemID, obj fyne.CanvasObject) {
-		if id < len(currentProcesses) {
-			p := currentProcesses[id]
-			obj.(*widget.Label).SetText(fmt.Sprintf("  %6d  %-8s  %s", p.PID, p.Type, p.ProcessName))
-		}
-	}
-
-	// Refresh button
-	refreshBtn := widget.NewButtonWithIcon("刷新", theme.ViewRefreshIcon(), func() {
-		updateGPUInfo(gpuNameLabel, driverLabel, cudaLabel,
-			tempLabel, tempBar, fanLabel, fanBar,
-			gpuUtilLabel, gpuUtilBar, memLabel, memBar,
-			powerLabel, powerBar, processList, &currentProcesses)
-	})
-
-	// Auto-refresh toggle (默认开启)
-	autoRefresh := true
-	autoRefreshBtn := widget.NewButtonWithIcon("自动刷新: 开", theme.MediaPlayIcon(), nil)
-	autoRefreshBtn.OnTapped = func() {
-		autoRefresh = !autoRefresh
-		if autoRefresh {
-			autoRefreshBtn.SetText("自动刷新: 开")
-			autoRefreshBtn.SetIcon(theme.MediaPlayIcon())
-		} else {
-			autoRefreshBtn.SetText("自动刷新: 关")
-			autoRefreshBtn.SetIcon(theme.MediaPauseIcon())
-		}
-	}
-
-	// Layout - GPU Info Card
-	gpuInfoCard := container.NewVBox(
-		gpuNameLabel,
-		container.NewGridWithColumns(2, driverLabel, cudaLabel),
-	)
-
-	// Stats sections
-	tempSection := container.NewVBox(tempLabel, tempBar)
-	fanSection := container.NewVBox(fanLabel, fanBar)
-	gpuUtilSection := container.NewVBox(gpuUtilLabel, gpuUtilBar)
-	memSection := container.NewVBox(memLabel, memBar)
-	powerSection := container.NewVBox(powerLabel, powerBar)
-
-	statsGrid := container.NewGridWithColumns(2,
-		tempSection, fanSection,
-		gpuUtilSection, memSection,
-		powerSection,
-	)
-
-	// Process header
-	processHeader := widget.NewLabel("  PID      类型      进程名")
-	processHeader.Importance = widget.HighImportance
-
-	// Control bar
-	controlBar := container.NewHBox(refreshBtn, autoRefreshBtn)
-
-	// Main content
-	content := container.NewBorder(
-		container.NewVBox(
-			container.NewPadded(gpuInfoCard),
-			container.NewPadded(statsGrid),
-			processHeader,
-		),
-		container.NewPadded(controlBar),
-		nil, nil,
-		processList,
-	)
-
-	w.SetContent(content)
-
-	// Initial update
-	go updateGPUInfo(gpuNameLabel, driverLabel, cudaLabel,
-		tempLabel, tempBar, fanLabel, fanBar,
-		gpuUtilLabel, gpuUtilBar, memLabel, memBar,
-		powerLabel, powerBar, processList, &currentProcesses)
-
-	// Auto-refresh ticker
-	go func() {
-		ticker := time.NewTicker(2 * time.Second)
-		for range ticker.C {
-			if autoRefresh {
-				updateGPUInfo(gpuNameLabel, driverLabel, cudaLabel,
-					tempLabel, tempBar, fanLabel, fanBar,
-					gpuUtilLabel, gpuUtilBar, memLabel, memBar,
-					powerLabel, powerBar, processList, &currentProcesses)
-			}
-		}
-	}()
-
-	w.ShowAndRun()
+	gpuName        *walk.Label
+	driverVersion  *walk.Label
+	cudaVersion    *walk.Label
+	temperature    *walk.Label
+	tempBar        *walk.ProgressBar
+	fanSpeed       *walk.Label
+	fanBar         *walk.ProgressBar
+	gpuUtil        *walk.Label
+	gpuUtilBar     *walk.ProgressBar
+	memory         *walk.Label
+	memBar         *walk.ProgressBar
+	power          *walk.Label
+	powerBar       *walk.ProgressBar
+	processTable   *walk.TableView
+	processModel   *ProcessModel
+	autoRefresh    *walk.PushButton
+	autoRefreshOn  bool
+	refreshBtn     *walk.PushButton
 }
 
-func updateGPUInfo(gpuNameLabel, driverLabel, cudaLabel *widget.Label,
-	tempLabel *widget.Label, tempBar *widget.ProgressBar,
-	fanLabel *widget.Label, fanBar *widget.ProgressBar,
-	gpuUtilLabel *widget.Label, gpuUtilBar *widget.ProgressBar,
-	memLabel *widget.Label, memBar *widget.ProgressBar,
-	powerLabel *widget.Label, powerBar *widget.ProgressBar,
-	processList *widget.List, currentProcesses *[]gpu.ProcessInfo) {
+type ProcessModel struct {
+	walk.TableModelBase
+	items []gpu.ProcessInfo
+}
 
+func (m *ProcessModel) RowCount() int {
+	return len(m.items)
+}
+
+func (m *ProcessModel) Value(row, col int) interface{} {
+	if row < 0 || row >= len(m.items) {
+		return nil
+	}
+	p := m.items[row]
+	switch col {
+	case 0:
+		return p.PID
+	case 1:
+		return p.Type
+	case 2:
+		return p.ProcessName
+	}
+	return nil
+}
+
+func main() {
+	// Check nvidia-smi first
+	if err := gpu.CheckNvidiaSMI(); err != nil {
+		walk.MsgBox(nil, "错误", "未检测到 NVIDIA 显卡驱动\n\n请确保已安装 NVIDIA 显卡驱动程序\n驱动下载地址：https://www.nvidia.cn/drivers/", walk.MsgBoxIconError)
+		return
+	}
+
+	m := &GPUModel{
+		processModel:  &ProcessModel{},
+		autoRefreshOn: true,
+	}
+
+	var mainWindow *walk.MainWindow
+
+	err := MainWindow{
+		AssignTo: &mainWindow,
+		Title:    "NVIDIA GPU Monitor",
+		MinSize:  Size{Width: 500, Height: 550},
+		Size:     Size{Width: 520, Height: 600},
+		Layout:   VBox{Margins: Margins{Left: 10, Top: 10, Right: 10, Bottom: 10}},
+		Children: []Widget{
+			// GPU Info Section
+			Composite{
+				Layout: VBox{Spacing: 5},
+				Children: []Widget{
+					Label{
+						AssignTo:    &m.gpuName,
+						Text:        "检测中...",
+						TextAlignment: AlignCenter,
+						Font: Font{Bold: true, PointSize: 12},
+					},
+					Composite{
+						Layout: HBox{Spacing: 20},
+						Children: []Widget{
+							Label{AssignTo: &m.driverVersion, Text: "Driver: --"},
+							Label{AssignTo: &m.cudaVersion, Text: "CUDA: --"},
+						},
+					},
+				},
+			},
+			// Separator
+			HSeparator{},
+			// Stats Section
+			Composite{
+				Layout: Grid{Columns: 2, Spacing: 10},
+				Children: []Widget{
+					// Temperature
+					Composite{
+						Layout: VBox{Spacing: 2},
+						Children: []Widget{
+							Label{AssignTo: &m.temperature, Text: "温度: --"},
+							ProgressBar{AssignTo: &m.tempBar, MaxValue: 100},
+						},
+					},
+					// Fan
+					Composite{
+						Layout: VBox{Spacing: 2},
+						Children: []Widget{
+							Label{AssignTo: &m.fanSpeed, Text: "风扇: --"},
+							ProgressBar{AssignTo: &m.fanBar, MaxValue: 100},
+						},
+					},
+					// GPU Utilization
+					Composite{
+						Layout: VBox{Spacing: 2},
+						Children: []Widget{
+							Label{AssignTo: &m.gpuUtil, Text: "GPU使用率: --"},
+							ProgressBar{AssignTo: &m.gpuUtilBar, MaxValue: 100},
+						},
+					},
+					// Memory
+					Composite{
+						Layout: VBox{Spacing: 2},
+						Children: []Widget{
+							Label{AssignTo: &m.memory, Text: "显存: --"},
+							ProgressBar{AssignTo: &m.memBar, MaxValue: 100},
+						},
+					},
+					// Power
+					Composite{
+						Layout: VBox{Spacing: 2},
+						Children: []Widget{
+							Label{AssignTo: &m.power, Text: "功耗: --"},
+							ProgressBar{AssignTo: &m.powerBar, MaxValue: 100},
+						},
+					},
+				},
+			},
+			// Separator
+			HSeparator{},
+			// Process List
+			Label{Text: "GPU 进程:", Font: Font{Bold: true}},
+			TableView{
+				AssignTo:         &m.processTable,
+				AlternatingRowBG: true,
+				Columns: []TableViewColumn{
+					{Title: "PID", Width: 60},
+					{Title: "类型", Width: 50},
+					{Title: "进程名", Width: 350},
+				},
+				Model: m.processModel,
+			},
+			// Control Buttons
+			Composite{
+				Layout: HBox{Spacing: 10},
+				Children: []Widget{
+					PushButton{
+						AssignTo: &m.refreshBtn,
+						Text:     "刷新",
+						OnClicked: func() {
+							m.updateGPUInfo()
+						},
+					},
+					PushButton{
+						AssignTo:  &m.autoRefresh,
+						Text:      "自动刷新: 开",
+						OnClicked: m.toggleAutoRefresh,
+					},
+				},
+			},
+		},
+	}.Create()
+
+	if err != nil {
+		walk.MsgBox(nil, "错误", "创建窗口失败: "+err.Error(), walk.MsgBoxIconError)
+		return
+	}
+
+	m.Form = mainWindow
+
+	// Initial update
+	m.updateGPUInfo()
+
+	// Start auto-refresh ticker
+	go m.startAutoRefresh()
+
+	mainWindow.Run()
+}
+
+func (m *GPUModel) toggleAutoRefresh() {
+	m.autoRefreshOn = !m.autoRefreshOn
+	if m.autoRefreshOn {
+		m.autoRefresh.SetText("自动刷新: 开")
+	} else {
+		m.autoRefresh.SetText("自动刷新: 关")
+	}
+}
+
+func (m *GPUModel) startAutoRefresh() {
+	ticker := time.NewTicker(2 * time.Second)
+	for range ticker.C {
+		if m.autoRefreshOn {
+			m.updateGPUInfo()
+		}
+	}
+}
+
+func (m *GPUModel) updateGPUInfo() {
 	info, err := gpu.GetGPUInfo()
 	if err != nil {
 		return
 	}
 
-	// Update labels
-	gpuNameLabel.SetText(info.GPUName)
-	driverLabel.SetText(fmt.Sprintf("Driver: %s", info.DriverVersion))
-	cudaLabel.SetText(fmt.Sprintf("CUDA: %s", info.CUDAVersion))
+	m.gpuName.SetText(info.GPUName)
+	m.driverVersion.SetText(fmt.Sprintf("Driver: %s", info.DriverVersion))
+	m.cudaVersion.SetText(fmt.Sprintf("CUDA: %s", info.CUDAVersion))
 
-	// Update temperature
-	tempLabel.SetText(fmt.Sprintf("温度: %d°C", info.Temperature))
-	tempBar.SetValue(float64(info.Temperature))
+	m.temperature.SetText(fmt.Sprintf("温度: %d°C", info.Temperature))
+	m.tempBar.SetValue(info.Temperature)
 
-	// Update fan
-	fanLabel.SetText(fmt.Sprintf("风扇: %d%%", info.FanSpeed))
-	fanBar.SetValue(float64(info.FanSpeed))
+	m.fanSpeed.SetText(fmt.Sprintf("风扇: %d%%", info.FanSpeed))
+	m.fanBar.SetValue(info.FanSpeed)
 
-	// Update GPU utilization
-	gpuUtilLabel.SetText(fmt.Sprintf("GPU使用率: %d%%", info.GPUUtilization))
-	gpuUtilBar.SetValue(float64(info.GPUUtilization))
+	m.gpuUtil.SetText(fmt.Sprintf("GPU使用率: %d%%", info.GPUUtilization))
+	m.gpuUtilBar.SetValue(info.GPUUtilization)
 
-	// Update memory
-	memLabel.SetText(fmt.Sprintf("显存: %d/%d MiB (%d%%)", info.MemoryUsed, info.MemoryTotal, info.MemoryPercent))
-	memBar.SetValue(float64(info.MemoryPercent))
+	m.memory.SetText(fmt.Sprintf("显存: %d/%d MiB (%d%%)", info.MemoryUsed, info.MemoryTotal, info.MemoryPercent))
+	m.memBar.SetValue(info.MemoryPercent)
 
-	// Update power
-	powerLabel.SetText(fmt.Sprintf("功耗: %d/%d W", info.PowerUsage, info.PowerCap))
+	m.power.SetText(fmt.Sprintf("功耗: %d/%d W", info.PowerUsage, info.PowerCap))
 	if info.PowerCap > 0 {
-		powerBar.SetValue(float64(info.PowerUsage) / float64(info.PowerCap) * 100)
+		m.powerBar.SetValue(info.PowerUsage * 100 / info.PowerCap)
 	}
 
 	// Update process list
-	*currentProcesses = info.Processes
-	processList.Refresh()
+	m.processModel.items = info.Processes
+	m.processModel.PublishRowsReset()
 }
